@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Habit week</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #191919;
+    --card: #1c1c1c;
+    --line: #303030;
+    --fg: #ffffff;
+    --muted: #9ca3af;
+    --check: #151515;
+    --focus: #9ab8e6;
+    --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --label-w: 88px;
+    --box-max: 34px;
+    --name-size: 12px;
+  }
+  :root.light { color-scheme: light; }
+  :root.compact { --label-w: 88px; --box-max: 30px; --name-size: 12px; }
+  :root.roomy { --label-w: 110px; --box-max: 40px; --name-size: 13px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 14px;
+    padding: 6px 8px;
+  }
+  .card {
+    max-width: 460px;
+    margin-inline: auto;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 12px 10px 10px;
+  }
+  .card.noborder { border-color: transparent; }
+  .grid {
+    display: grid;
+    grid-template-columns: var(--label-w) repeat(var(--cols, 7), minmax(0, 1fr));
+    column-gap: 5px;
+    row-gap: 6px;
+    align-items: center;
+  }
+  .dow {
+    text-align: center;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .dow.today { color: var(--fg); }
+  .lab {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-width: 0;
+    padding-right: 4px;
+  }
+  .name {
+    font-size: var(--name-size);
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--fg);
+  }
+  .streak {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: var(--cb);
+    color: var(--c);
+  }
+  .streak .fire { font-size: 10px; line-height: 1; }
+  .box {
+    position: relative;
+    justify-self: center;
+    width: 100%;
+    max-width: var(--box-max);
+    aspect-ratio: 1;
+    padding: 0;
+    border: 2px solid var(--cd);
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.12s, border-color 0.12s;
+  }
+  .box.today { border-width: 3px; border-color: var(--c); }
+  .box.on { background: var(--c); border-color: var(--c); }
+  .box.on::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 46%;
+    width: 28%;
+    height: 50%;
+    border: solid var(--check);
+    border-width: 0 2px 2px 0;
+    transform: translate(-50%, -50%) rotate(45deg);
+  }
+  .box:disabled { cursor: default; }
+  .box.future { opacity: 0.55; }
+  .box:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .status { margin: 8px 2px 0; font-size: 10px; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { .box { transition: none; } }
+</style>
+</head>
+<body>
+<main class="card" id="card">
+  <div id="grid" class="grid" role="group" aria-label="Habit tracker"></div>
+  <p id="status" class="status" hidden></p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------- settings (URL parameters, same names as the original widget) ---------- */
+  var q = new URLSearchParams(location.search);
+  function bool(name, def) {
+    var v = q.get(name);
+    if (v === null) return def;
+    v = v.toLowerCase();
+    return !(v === "false" || v === "0" || v === "no");
+  }
+  var DEFAULT_HABITS = [
+    { name: "Walk Mollie",          color: "#48bb78" },
+    { name: "Journal",              color: "#5eace8" },
+    { name: "Vitamins/Supplements", color: "#f59e0b" },
+    { name: "Spanish Practice",     color: "#ec3c3c" },
+    { name: "100 Pull-ups",         color: "#ffffff" }
+  ];
+  var habits = DEFAULT_HABITS;
+  try {
+    var raw = q.get("habits");
+    if (raw) {
+      var parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) {
+        habits = parsed.filter(function (h) { return h && typeof h.name === "string" && h.name.trim(); }).slice(0, 12);
+        if (!habits.length) habits = DEFAULT_HABITS;
+      }
+    }
+  } catch (e) { habits = DEFAULT_HABITS; }
+
+  var daysToShow = Math.min(7, Math.max(1, parseInt(q.get("daysToShow") || "7", 10) || 7));
+  var weekStartsSunday = (q.get("weekStart") || "monday").toLowerCase() === "sunday";
+  var showStreak = bool("showStreak", true);
+  var showDayLabels = bool("showDayLabels", true);
+  var showBorder = bool("showBorder", true);
+  var compact = bool("compactMode", true);
+  var dark = bool("darkMode", true);
+
+  var root = document.documentElement;
+  root.classList.add(compact ? "compact" : "roomy");
+  if (!dark) {
+    root.classList.add("light");
+    root.style.setProperty("--bg", "#ffffff");
+    root.style.setProperty("--card", "#fafafa");
+    root.style.setProperty("--line", "#e5e7eb");
+    root.style.setProperty("--fg", "#111827");
+    root.style.setProperty("--muted", "#6b7280");
+    root.style.setProperty("--check", "#ffffff");
+  }
+  function cssColor(v) { return v && /^#?[0-9a-fA-F]{3,8}$/.test(v) ? (v[0] === "#" ? v : "#" + v) : null; }
+  var bg = cssColor(q.get("bgColor")), fg = cssColor(q.get("textColor")), lb = cssColor(q.get("labelColor"));
+  if (bg) { root.style.setProperty("--bg", bg); root.style.setProperty("--card", bg); }
+  if (fg) root.style.setProperty("--fg", fg);
+  if (lb) root.style.setProperty("--muted", lb);
+  if (!showBorder) document.getElementById("card").classList.add("noborder");
+
+  function hexToRgb(hex) {
+    var h = String(hex || "").replace("#", "");
+    if (h.length === 3) h = h.split("").map(function (c) { return c + c; }).join("");
+    if (!/^[0-9a-fA-F]{6}/.test(h)) return [154, 154, 154];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "habit"; }
+
+  /* ---------- dates ---------- */
+  var WEEKDAYS_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  var WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function fmt(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function parse(s) { var p = s.split("-").map(Number); return new Date(p[0], p[1] - 1, p[2]); }
+  function shift(s, n) { var d = parse(s); d.setDate(d.getDate() + n); return fmt(d); }
+  function todayStr() { return fmt(new Date()); }
+  function windowDates(today) {
+    var out = [], i;
+    if (daysToShow === 7) {
+      var dow = parse(today).getDay();                    // 0 = Sunday
+      var back = weekStartsSunday ? dow : (dow + 6) % 7;
+      var start = shift(today, -back);
+      for (i = 0; i < 7; i++) out.push(shift(start, i));
+    } else {
+      for (i = daysToShow - 1; i >= 0; i--) out.push(shift(today, -i));
+    }
+    return out;
+  }
+
+  /* ---------- storage: one record per date, kept in this browser ---------- */
+  var KEY = "habitWidget.v1";
+  var data = { days: {} };
+  var canSave = true;
+  function load() {
+    try {
+      var r = localStorage.getItem(KEY);
+      if (r) {
+        var v = JSON.parse(r);
+        if (v && typeof v === "object" && v.days && typeof v.days === "object") data = v;
+      }
+    } catch (e) { canSave = false; }
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); }
+    catch (e) { canSave = false; setStatus("Can't save in this view. Checks will reset when you leave."); }
+  }
+  var statusEl = document.getElementById("status");
+  function setStatus(t) { if (t) { statusEl.textContent = t; statusEl.hidden = false; } else { statusEl.hidden = true; } }
+
+  /* ---------- build ---------- */
+  var today = todayStr();
+  var grid = document.getElementById("grid");
+  grid.style.setProperty("--cols", String(daysToShow));
+  var dowEls = [], boxEls = {}, streakEls = {};
+  habits.forEach(function (h) { h.id = slug(h.name); });
+
+  function build() {
+    if (showDayLabels) {
+      grid.appendChild(document.createElement("div"));
+      for (var i = 0; i < daysToShow; i++) {
+        var d = document.createElement("div");
+        d.className = "dow";
+        d.setAttribute("aria-hidden", "true");
+        grid.appendChild(d);
+        dowEls.push(d);
+      }
+    }
+    habits.forEach(function (h) {
+      var rgb = hexToRgb(h.color);
+      var c = "rgb(" + rgb.join(",") + ")";
+      var vars = "--c:" + c + ";--cd:rgba(" + rgb.join(",") + ",0.33);--cb:rgba(" + rgb.join(",") + ",0.15)";
+      var lab = document.createElement("div");
+      lab.className = "lab";
+      lab.setAttribute("style", vars);
+      var nm = document.createElement("span");
+      nm.className = "name";
+      nm.textContent = h.name.replace("/", "/​");
+      lab.appendChild(nm);
+      if (showStreak) {
+        var st = document.createElement("span");
+        st.className = "streak";
+        var n = document.createElement("span");
+        n.textContent = "0";
+        var f = document.createElement("span");
+        f.className = "fire";
+        f.setAttribute("aria-hidden", "true");
+        f.textContent = "🔥";
+        st.appendChild(n); st.appendChild(f);
+        lab.appendChild(st);
+        streakEls[h.id] = n;
+      }
+      grid.appendChild(lab);
+      boxEls[h.id] = [];
+      for (var i = 0; i < daysToShow; i++) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "box";
+        b.setAttribute("style", vars);
+        b.dataset.habit = h.id;
+        grid.appendChild(b);
+        boxEls[h.id].push(b);
+      }
+    });
+  }
+
+  function isDone(ds, id) { var d = data.days[ds]; return !!(d && d[id]); }
+  function streakFor(id) {
+    var d = today;
+    if (!isDone(d, id)) d = shift(today, -1);
+    var n = 0;
+    while (isDone(d, id)) { n++; d = shift(d, -1); }
+    return n;
+  }
+
+  function update() {
+    var dates = windowDates(today);
+    var yesterday = shift(today, -1);
+    dowEls.forEach(function (el, i) {
+      el.textContent = WEEKDAY_LETTERS[parse(dates[i]).getDay()];
+      el.classList.toggle("today", dates[i] === today);
+    });
+    habits.forEach(function (h) {
+      if (streakEls[h.id]) streakEls[h.id].textContent = String(streakFor(h.id));
+      for (var i = 0; i < dates.length; i++) {
+        var ds = dates[i], b = boxEls[h.id][i];
+        var on = isDone(ds, h.id);
+        b.classList.toggle("on", on);
+        b.classList.toggle("today", ds === today);
+        b.classList.toggle("future", ds > today);
+        b.disabled = !(ds === today || ds === yesterday);
+        b.dataset.date = ds;
+        b.setAttribute("aria-label", h.name + ", " + WEEKDAYS_FULL[parse(ds).getDay()] + " " +
+          parse(ds).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+    });
+  }
+
+  grid.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest(".box");
+    if (!b || b.disabled) return;
+    var ds = b.dataset.date, id = b.dataset.habit;
+    var day = data.days[ds] || {};
+    if (day[id]) delete day[id]; else day[id] = true;
+    if (Object.keys(day).length) data.days[ds] = day; else delete data.days[ds];
+    update();
+    save();
+  });
+
+  /* ---------- rollover at midnight and when the app wakes up ---------- */
+  function tick() { var t = todayStr(); if (t !== today) { today = t; update(); } }
+  function scheduleMidnight() {
+    var n = new Date();
+    var next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 5);
+    setTimeout(function () { tick(); scheduleMidnight(); }, Math.max(1000, next - n));
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
+
+  build();
+  load();
+  if (!canSave) setStatus("Can't save in this view. Checks will reset when you leave.");
+  update();
+  scheduleMidnight();
+})();
+</script>
+</body>
+</html>
